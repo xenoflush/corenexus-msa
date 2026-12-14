@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="AllInOneNexusMsa" type="CompoundRunConfigurationType">
+    <toRun name="1. NexusGateway (8080)" type="Application" />
+    <toRun name="2. PartyCrmService (8081)" type="Application" />
+    <toRun name="3. CatalogService (8082)" type="Application" />
+    <toRun name="4. OrderFulfillmentService (8083)" type="Application" />
+    <toRun name="5. BillingService (8084)" type="Application" />
+    <toRun name="6. NexusFrontendDev (5173)" type="js.build_tools.npm" />
+    <method v="2" />
+  </configuration>
+</component>

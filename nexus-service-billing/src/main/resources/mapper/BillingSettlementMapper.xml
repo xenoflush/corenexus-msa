@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.corenexus.billing.mapper.BillingSettlementMapper">
+
+  <select id="selectMonthlyBillingDetails" resultType="io.corenexus.billing.mapper.BillingSettlementMapper$BillingDetailRow">
+    /* BillingSettlementMapper.selectMonthlyBillingDetails */
+    SELECT
+      bc.charge_id AS chargeId,
+      bc.party_id AS partyId,
+      COALESCE(pr.party_name, '미동기화 고객') AS partyName,
+      COALESCE(pr.masked_phone, '') AS phoneNumber,
+      bc.order_no AS orderNo,
+      bc.charge_type AS chargeType,
+      COALESCE(bor.order_channel, '-') AS orderChannel,
+      COALESCE(bor.product_code, '-') AS productCode,
+      COALESCE(epr.product_name, '미동기화 상품') AS productName,
+      bor.partner_code AS partnerCode,
+      ptr.partner_name AS partnerName,
+      bc.billing_ym AS billingYm,
+      bc.base_amount AS baseAmount,
+      bc.discount_amount AS discountAmount,
+      bc.prorated_amount AS proratedAmount,
+      bc.partner_commission AS partnerCommission,
+      bc.charge_status AS chargeStatus,
+      bc.created_at AS createdAt,
+      bc.billing_account_id AS billingAccountId,
+      bc.entity_brand AS entityBrand
+    FROM billing_charge bc
+    LEFT JOIN billing_order_ref bor ON bc.order_no = bor.order_no
+    LEFT JOIN billing_party_ref pr ON bc.party_id = pr.party_id
+    LEFT JOIN billing_product_ref epr ON bor.product_code = epr.product_code
+    LEFT JOIN billing_partner_ref ptr ON bor.partner_code = ptr.partner_code
+    <where>
+      <if test="billingYm != null and billingYm != ''">
+        AND bc.billing_ym = #{billingYm}
+      </if>
+    </where>
+    ORDER BY bc.created_at DESC, bc.charge_id DESC
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <select id="countMonthlyBillingDetails" resultType="long">
+    /* BillingSettlementMapper.countMonthlyBillingDetails */
+    SELECT COUNT(*)
+    FROM billing_charge bc
+    <where>
+      <if test="billingYm != null and billingYm != ''">
+        AND bc.billing_ym = #{billingYm}
+      </if>
+    </where>
+  </select>
+
+  <select id="selectPartnerSettlementSummary" resultType="io.corenexus.billing.mapper.BillingSettlementMapper$PartnerSettlementRow">
+    /* BillingSettlementMapper.selectPartnerSettlementSummary */
+    SELECT
+      ptr.partner_code AS partnerCode,
+      ptr.partner_name AS partnerName,
+      ptr.channel_type AS channelType,
+      ptr.commission_rate AS commissionRate,
+      COUNT(CASE WHEN bc.charge_type = 'INITIAL' THEN 1 END) AS orderCount,
+      COALESCE(SUM(bc.prorated_amount), 0) AS totalProratedRevenue,
+      COALESCE(SUM(bc.partner_commission), 0) AS totalCommissionAmount
+    FROM billing_partner_ref ptr
+    LEFT JOIN billing_order_ref bor ON ptr.partner_code = bor.partner_code
+    LEFT JOIN billing_charge bc ON bor.order_no = bc.order_no
+      <if test="billingYm != null and billingYm != ''">
+        AND bc.billing_ym = #{billingYm}
+      </if>
+    GROUP BY ptr.partner_code, ptr.partner_name, ptr.channel_type, ptr.commission_rate
+    ORDER BY totalCommissionAmount DESC, ptr.partner_code ASC
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <select id="countPartnerSettlementSummary" resultType="long">
+    /* BillingSettlementMapper.countPartnerSettlementSummary */
+    SELECT COUNT(*)
+    FROM billing_partner_ref
+  </select>
+
+  <select id="selectConsolidatedAccountStatements" resultType="io.corenexus.billing.mapper.BillingSettlementMapper$ConsolidatedStatementRow">
+    /* BillingSettlementMapper.selectConsolidatedAccountStatements */
+    SELECT
+      bar.account_id AS accountId,
+      bar.party_id AS partyId,
+      COALESCE(pr.party_name, '미동기화 고객') AS partyName,
+      bar.account_name AS accountName,
+      bar.account_type AS accountType,
+      COALESCE(chg.subscription_total, 0) AS subscriptionTotal,
+      COALESCE(usg.usage_total, 0) AS usageTotal,
+      COALESCE(chg.subscription_total, 0) + COALESCE(usg.usage_total, 0) AS grandTotal,
+      COALESCE(chg.charge_count, 0) + COALESCE(usg.usage_count, 0) AS itemCount
+    FROM billing_account_ref bar
+    LEFT JOIN billing_party_ref pr ON bar.party_id = pr.party_id
+    LEFT JOIN (
+      SELECT billing_account_id, COUNT(*) AS charge_count, SUM(prorated_amount) AS subscription_total
+      FROM billing_charge
+      WHERE billing_account_id IS NOT NULL
+      <if test="billingYm != null and billingYm != ''">
+        AND billing_ym = #{billingYm}
+      </if>
+      GROUP BY billing_account_id
+    ) chg ON bar.account_id = chg.billing_account_id
+    LEFT JOIN (
+      SELECT billing_account_id, COUNT(*) AS usage_count, SUM(charge_amount) AS usage_total
+      FROM billing_usage_ledger
+      WHERE billing_account_id IS NOT NULL
+      <if test="billingYm != null and billingYm != ''">
+        AND billing_ym = #{billingYm}
+      </if>
+      GROUP BY billing_account_id
+    ) usg ON bar.account_id = usg.billing_account_id
+    ORDER BY grandTotal DESC, bar.account_id ASC
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <select id="countConsolidatedAccountStatements" resultType="long">
+    /* BillingSettlementMapper.countConsolidatedAccountStatements */
+    SELECT COUNT(*)
+    FROM billing_account_ref
+  </select>
+
+</mapper>

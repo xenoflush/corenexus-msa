@@ -1,0 +1,183 @@
+services:
+  kafka:
+    image: apache/kafka:3.7.1
+    container_name: nexus-kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: nexus-kafka-ui
+    ports:
+      - "8090:8080"
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_CLUSTERS_0_NAME: nexus-kraft
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+
+  redis:
+    image: redis:7-alpine
+    container_name: nexus-redis
+    ports:
+      - "6379:6379"
+
+  zipkin:
+    image: openzipkin/zipkin:latest
+    container_name: nexus-zipkin
+    ports:
+      - "9411:9411"
+
+  postgres-party-crm:
+    image: postgres:16-alpine
+    container_name: nexus-pg-party-crm
+    environment:
+      POSTGRES_DB: nexus_party_crm
+      POSTGRES_USER: ${NEXUS_DB_USER:-nexus_admin}
+      POSTGRES_PASSWORD: ${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD must be set}
+    ports:
+      - "5433:5432"
+
+  postgres-catalog:
+    image: postgres:16-alpine
+    container_name: nexus-pg-catalog
+    environment:
+      POSTGRES_DB: nexus_catalog
+      POSTGRES_USER: ${NEXUS_DB_USER:-nexus_admin}
+      POSTGRES_PASSWORD: ${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD must be set}
+    ports:
+      - "5434:5432"
+
+  postgres-order:
+    image: postgres:16-alpine
+    container_name: nexus-pg-order
+    environment:
+      POSTGRES_DB: nexus_order
+      POSTGRES_USER: ${NEXUS_DB_USER:-nexus_admin}
+      POSTGRES_PASSWORD: ${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD must be set}
+    ports:
+      - "5435:5432"
+
+  postgres-billing:
+    image: postgres:16-alpine
+    container_name: nexus-pg-billing
+    environment:
+      POSTGRES_DB: nexus_billing
+      POSTGRES_USER: ${NEXUS_DB_USER:-nexus_admin}
+      POSTGRES_PASSWORD: ${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD must be set}
+    ports:
+      - "5436:5432"
+
+  nexus-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: nexus-gateway
+    container_name: nexus-gateway
+    ports:
+      - "8080:8080"
+    depends_on:
+      - redis
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      NEXUS_JWT_SECRET: ${NEXUS_JWT_SECRET:?NEXUS_JWT_SECRET must be set}
+      NEXUS_INTERNAL_HMAC_SECRET: ${NEXUS_INTERNAL_HMAC_SECRET:?NEXUS_INTERNAL_HMAC_SECRET must be set}
+      NEXUS_DEMO_PASSCODE: ${NEXUS_DEMO_PASSCODE:?NEXUS_DEMO_PASSCODE must be set}
+      MANAGEMENT_ZIPKIN_TRACING_ENDPOINT: http://zipkin:9411/api/v2/spans
+
+  nexus-service-party-crm:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: nexus-service-party-crm
+    container_name: nexus-service-party-crm
+    ports:
+      - "8081:8081"
+    depends_on:
+      - kafka
+      - postgres-party-crm
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      NEXUS_DB_USER: ${NEXUS_DB_USER:-nexus_admin}
+      NEXUS_DB_PASSWORD: ${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD must be set}
+      NEXUS_JWT_SECRET: ${NEXUS_JWT_SECRET:?NEXUS_JWT_SECRET must be set}
+      NEXUS_INTERNAL_HMAC_SECRET: ${NEXUS_INTERNAL_HMAC_SECRET:?NEXUS_INTERNAL_HMAC_SECRET must be set}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MANAGEMENT_ZIPKIN_TRACING_ENDPOINT: http://zipkin:9411/api/v2/spans
+
+  nexus-service-catalog:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: nexus-service-catalog
+    container_name: nexus-service-catalog
+    ports:
+      - "8082:8082"
+    depends_on:
+      - kafka
+      - postgres-catalog
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      NEXUS_DB_USER: ${NEXUS_DB_USER:-nexus_admin}
+      NEXUS_DB_PASSWORD: ${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD must be set}
+      NEXUS_JWT_SECRET: ${NEXUS_JWT_SECRET:?NEXUS_JWT_SECRET must be set}
+      NEXUS_INTERNAL_HMAC_SECRET: ${NEXUS_INTERNAL_HMAC_SECRET:?NEXUS_INTERNAL_HMAC_SECRET must be set}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MANAGEMENT_ZIPKIN_TRACING_ENDPOINT: http://zipkin:9411/api/v2/spans
+
+  nexus-service-order-fulfillment:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: nexus-service-order-fulfillment
+    container_name: nexus-service-order-fulfillment
+    ports:
+      - "8083:8083"
+    depends_on:
+      - kafka
+      - postgres-order
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      NEXUS_DB_USER: ${NEXUS_DB_USER:-nexus_admin}
+      NEXUS_DB_PASSWORD: ${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD must be set}
+      NEXUS_JWT_SECRET: ${NEXUS_JWT_SECRET:?NEXUS_JWT_SECRET must be set}
+      NEXUS_INTERNAL_HMAC_SECRET: ${NEXUS_INTERNAL_HMAC_SECRET:?NEXUS_INTERNAL_HMAC_SECRET must be set}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MANAGEMENT_ZIPKIN_TRACING_ENDPOINT: http://zipkin:9411/api/v2/spans
+
+  nexus-service-billing:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: nexus-service-billing
+    container_name: nexus-service-billing
+    ports:
+      - "8084:8084"
+    depends_on:
+      - kafka
+      - postgres-billing
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      NEXUS_DB_USER: ${NEXUS_DB_USER:-nexus_admin}
+      NEXUS_DB_PASSWORD: ${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD must be set}
+      NEXUS_JWT_SECRET: ${NEXUS_JWT_SECRET:?NEXUS_JWT_SECRET must be set}
+      NEXUS_INTERNAL_HMAC_SECRET: ${NEXUS_INTERNAL_HMAC_SECRET:?NEXUS_INTERNAL_HMAC_SECRET must be set}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MANAGEMENT_ZIPKIN_TRACING_ENDPOINT: http://zipkin:9411/api/v2/spans

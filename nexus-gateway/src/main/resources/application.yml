@@ -1,0 +1,124 @@
+server:
+  port: 8080
+
+nexus:
+  services:
+    party-crm-uri: http://localhost:8081
+    catalog-uri: http://localhost:8082
+    order-fulfillment-uri: http://localhost:8083
+    billing-uri: http://localhost:8084
+  gateway:
+    rate-limit:
+      mode: local
+      api-capacity: 120
+      api-refill-per-sec: 60
+      login-capacity: 10
+      login-refill-per-min: 10
+
+spring:
+  application:
+    name: nexus-gateway
+  profiles:
+    default: local
+  cloud:
+    gateway:
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins:
+              - http://localhost:5173
+              - http://localhost:3000
+              - http://127.0.0.1:5173
+            allowedMethods:
+              - GET
+              - POST
+              - PATCH
+              - PUT
+              - DELETE
+              - OPTIONS
+            allowedHeaders:
+              - Authorization
+              - Content-Type
+              - X-Trace-Id
+              - X-Idempotency-Key
+              - Accept
+      routes:
+        - id: party-crm-route
+          uri: ${nexus.services.party-crm-uri}
+          predicates:
+            - Path=/api/v1/parties/**,/api/v1/shared-codes/**,/api/v1/crm/**
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: partyCrmCircuit
+                fallbackUri: forward:/fallback/nexus-service-party-crm
+
+        - id: catalog-route
+          uri: ${nexus.services.catalog-uri}
+          predicates:
+            - Path=/api/v1/epc/**,/api/v1/offerings/**,/api/v1/partners/**
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: catalogCircuit
+                fallbackUri: forward:/fallback/nexus-service-catalog
+
+        - id: order-fulfillment-route
+          uri: ${nexus.services.order-fulfillment-uri}
+          predicates:
+            - Path=/api/v1/orders/**,/api/v1/fulfillment/**
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: orderCircuit
+                fallbackUri: forward:/fallback/nexus-service-order-fulfillment
+
+        - id: billing-route
+          uri: ${nexus.services.billing-uri}
+          predicates:
+            - Path=/api/v1/billing/**
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: billingCircuit
+                fallbackUri: forward:/fallback/nexus-service-billing
+
+        - id: msa-party-crm-messaging
+          uri: ${nexus.services.party-crm-uri}
+          predicates:
+            - Path=/api/v1/msa/party-crm/messaging/**
+          filters:
+            - RewritePath=/api/v1/msa/party-crm/messaging/(?<segment>.*), /api/v1/messaging/${segment}
+
+        - id: msa-catalog-messaging
+          uri: ${nexus.services.catalog-uri}
+          predicates:
+            - Path=/api/v1/msa/catalog/messaging/**
+          filters:
+            - RewritePath=/api/v1/msa/catalog/messaging/(?<segment>.*), /api/v1/messaging/${segment}
+
+        - id: msa-order-messaging
+          uri: ${nexus.services.order-fulfillment-uri}
+          predicates:
+            - Path=/api/v1/msa/order/messaging/**
+          filters:
+            - RewritePath=/api/v1/msa/order/messaging/(?<segment>.*), /api/v1/messaging/${segment}
+
+        - id: msa-billing-messaging
+          uri: ${nexus.services.billing-uri}
+          predicates:
+            - Path=/api/v1/msa/billing/messaging/**
+          filters:
+            - RewritePath=/api/v1/msa/billing/messaging/(?<segment>.*), /api/v1/messaging/${segment}
+
+management:
+  health:
+    redis:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  tracing:
+    sampling:
+      probability: 1.0

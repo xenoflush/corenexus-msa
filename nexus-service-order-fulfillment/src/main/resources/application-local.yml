@@ -1,0 +1,22 @@
+nexus:
+  services:
+    party-crm-uri: http://localhost:8081
+    catalog-uri: http://localhost:8082
+  messaging:
+    mode: local
+    max-retries: 3
+    local-subscribers:
+      "[nexus.order.events]":
+        - http://localhost:8081/internal/events
+        - http://localhost:8084/internal/events
+
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/nexus_order;MODE=PostgreSQL;AUTO_SERVER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  h2:
+    console:
+      enabled: true
+      path: /h2-console

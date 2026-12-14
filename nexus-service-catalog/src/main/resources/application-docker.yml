@@ -1,0 +1,24 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres-catalog:5432/nexus_catalog
+    driver-class-name: org.postgresql.Driver
+    username: ${NEXUS_DB_USER:nexus_admin}
+    password: ${NEXUS_DB_PASSWORD}
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      retries: 5
+      batch-size: 32768
+      compression-type: lz4
+      properties:
+        enable.idempotence: true
+        linger.ms: 10
+
+nexus:
+  messaging:
+    mode: kafka
+    max-retries: 3
+  security:
+    jwt-secret: ${NEXUS_JWT_SECRET}
+    internal-hmac-secret: ${NEXUS_INTERNAL_HMAC_SECRET}

@@ -1,0 +1,23 @@
+nexus:
+  services:
+    party-crm-uri: http://nexus-service-party-crm:8081
+    catalog-uri: http://nexus-service-catalog:8082
+    order-fulfillment-uri: http://nexus-service-order-fulfillment:8083
+    billing-uri: http://nexus-service-billing:8084
+  gateway:
+    rate-limit:
+      mode: redis
+  security:
+    jwt-secret: ${NEXUS_JWT_SECRET}
+    internal-hmac-secret: ${NEXUS_INTERNAL_HMAC_SECRET}
+
+spring:
+  data:
+    redis:
+      host: ${NEXUS_REDIS_HOST:redis}
+      port: ${NEXUS_REDIS_PORT:6379}
+
+management:
+  health:
+    redis:
+      enabled: true

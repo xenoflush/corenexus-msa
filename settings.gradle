@@ -1,0 +1,8 @@
+rootProject.name = 'corenexus-msa'
+
+include 'nexus-messaging-core'
+include 'nexus-gateway'
+include 'nexus-service-party-crm'
+include 'nexus-service-catalog'
+include 'nexus-service-order-fulfillment'
+include 'nexus-service-billing'

@@ -1,0 +1,18 @@
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/nexus_party_crm;MODE=PostgreSQL;AUTO_SERVER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+
+nexus:
+  messaging:
+    mode: local
+    max-retries: 3
+    local-subscribers:
+      "[nexus.party.events]":
+        - http://localhost:8084/internal/events
