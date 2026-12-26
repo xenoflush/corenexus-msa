@@ -11,7 +11,9 @@ import io.corenexus.core.exception.BusinessException;
 import io.corenexus.core.exception.ErrorCode;
 import io.corenexus.core.messaging.OutboxEventRepository;
 import io.corenexus.core.security.NexusJwtTokenProvider;
+import io.corenexus.partycrm.ai.AiAdvisorPort.AnonymizedCustomerContext;
 import io.corenexus.partycrm.ai.PiiScrubbingSanitizer;
+import io.corenexus.partycrm.ai.PublicCloudAiAdvisorAdapter;
 import io.corenexus.partycrm.repository.AiRecommendationAuditRepository;
 import io.corenexus.partycrm.repository.BillingAccountRepository;
 import io.corenexus.partycrm.repository.CrmOrderRefRepository;
@@ -170,5 +172,28 @@ class HybridAiPiiIsolationTest {
     assertThat(outboxEventRepository.findAll())
         .filteredOn(ev -> "PartyAccountUpsertedPayload".equals(ev.getEventType()))
         .hasSize(2);
+  }
+
+  @Test
+  void engineerBlockedFromAiAuditsAndCloudAiAdapterBlocksSsrfWithLocalFallback() throws Exception {
+    String engineerToken = tokenProvider.generateAccessToken("engineer1", List.of("ROLE_ENGINEER"));
+    mockMvc.perform(get("/api/v1/crm/ai-audits")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + engineerToken))
+        .andExpect(status().isForbidden());
+
+    assertThatThrownBy(() -> new PublicCloudAiAdvisorAdapter("http://169.254.169.254/latest/meta-data", ""))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("SSRF");
+    assertThatThrownBy(() -> new PublicCloudAiAdvisorAdapter("http://evil.example/v1", ""))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("HTTPS");
+    assertThatThrownBy(() -> new PublicCloudAiAdvisorAdapter("https://user:pass@api.example/v1", ""))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("userinfo");
+
+    PublicCloudAiAdvisorAdapter adapter = new PublicCloudAiAdvisorAdapter("http://127.0.0.1:1", "dummy-key");
+    var fallbackRecs = adapter.recommendPlans(new AnonymizedCustomerContext(
+        "ANON-TEST1234", "VIP_FAMILY", 60, List.of("WIRELESS"), List.of("5GX-PRIM-01")));
+    assertThat(fallbackRecs).isNotEmpty();
   }
 }

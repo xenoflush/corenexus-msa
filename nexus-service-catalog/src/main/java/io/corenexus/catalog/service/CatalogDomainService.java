@@ -1,6 +1,7 @@
 package io.corenexus.catalog.service;
 
 import io.corenexus.catalog.domain.EpcBundleComponent;
+import io.corenexus.catalog.domain.EpcBundleComponentId;
 import io.corenexus.catalog.domain.EpcProduct;
 import io.corenexus.catalog.domain.MarketingOffering;
 import io.corenexus.catalog.domain.PartnerPolicy;
@@ -159,6 +160,39 @@ public class CatalogDomainService {
         ? loadBundleComponentsBatch(List.of(productCode)).getOrDefault(productCode, List.of())
         : List.of();
     return toProductDto(saved, components);
+  }
+
+  @CacheEvict(cacheNames = "catalogProducts", key = "#productCode")
+  @Transactional
+  public ProductDto retireProduct(String productCode) {
+    EpcProduct product = productRepository.findById(productCode)
+        .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "상품을 찾을 수 없습니다: " + productCode));
+    product.retire();
+    EpcProduct saved = productRepository.saveAndFlush(product);
+    publishProductSyncOutbox(saved);
+    log.info("EPC 상품 판매 종료(RETIRED) 및 캐시 무효화 이벤트 발행 - productCode: {}", saved.getProductCode());
+    List<BundleComponentDto> components = "BUNDLE".equalsIgnoreCase(saved.getLineType())
+        ? loadBundleComponentsBatch(List.of(productCode)).getOrDefault(productCode, List.of())
+        : List.of();
+    return toProductDto(saved, components);
+  }
+
+  @CacheEvict(cacheNames = "catalogProducts", key = "#bundleProductCode")
+  @Transactional
+  public ProductDto removeBundleComponent(String bundleProductCode, String componentProductCode) {
+    EpcProduct bundle = productRepository.findById(bundleProductCode)
+        .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "결합 상품을 찾을 수 없습니다."));
+    EpcBundleComponentId compId = new EpcBundleComponentId(bundleProductCode, componentProductCode);
+    if (!bundleComponentRepository.existsById(compId)) {
+      throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "매핑된 구성품이 없습니다: " + componentProductCode);
+    }
+    bundleComponentRepository.deleteById(compId);
+    bundleComponentRepository.flush();
+    List<BundleComponentDto> components = loadBundleComponentsBatch(List.of(bundleProductCode))
+        .getOrDefault(bundleProductCode, List.of());
+    publishProductSyncOutbox(bundle);
+    log.info("결합 구성품 해제 완료 - bundle: {}, component: {}", bundleProductCode, componentProductCode);
+    return toProductDto(bundle, components);
   }
 
   @Transactional(readOnly = true)

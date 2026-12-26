@@ -12,6 +12,8 @@ import io.corenexus.core.messaging.InternalEventHandler;
 import io.corenexus.core.messaging.OutboxEvent;
 import io.corenexus.core.messaging.OutboxEventRepository;
 import io.corenexus.core.messaging.OutboxRelayService;
+import io.corenexus.core.security.InternalEventHmacSigner;
+import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,7 +41,18 @@ public class MessagingMonitorController {
   private final ObjectProvider<InternalEventHandler> eventHandlerProvider;
 
   @PostMapping("/internal/events")
-  public ApiResponse<Boolean> receiveInternalEvent(@RequestBody EventEnvelope envelope) {
+  public ApiResponse<Boolean> receiveInternalEvent(
+      @RequestBody EventEnvelope envelope,
+      HttpServletRequest request
+  ) {
+    String headerEventId = request.getHeader(InternalEventHmacSigner.HEADER_EVENT_ID);
+    String headerTopic = request.getHeader(InternalEventHmacSigner.HEADER_TOPIC);
+    if (headerEventId != null && !headerEventId.equals(envelope.eventId())) {
+      throw new BusinessException(ErrorCode.UNAUTHORIZED, "내부 이벤트 헤더-본문 eventId가 일치하지 않습니다.");
+    }
+    if (headerTopic != null && !headerTopic.equals(envelope.topicName())) {
+      throw new BusinessException(ErrorCode.UNAUTHORIZED, "내부 이벤트 헤더-본문 topicName이 일치하지 않습니다.");
+    }
     InternalEventHandler handler = eventHandlerProvider.getIfAvailable();
     if (handler == null) {
       return ApiResponse.ok("구독 핸들러 없음", false);
@@ -133,7 +146,9 @@ public class MessagingMonitorController {
     if (rawJson == null || rawJson.isBlank()) {
       return "{}";
     }
-    String masked = rawJson.replaceAll("(\"\\w*(?:phone|Phone|idNo|IdNo|Address|address)\\w*\"\\s*:\\s*\")[^\"]*(\")", "$1***$2");
+    String masked = rawJson.replaceAll(
+        "(\"\\w*(?:phone|Phone|idNo|IdNo|Address|address|pseudonym|Pseudonym|identifier|Identifier|resident|Resident|token|Token)\\w*\"\\s*:\\s*\")[^\"]*(\")",
+        "$1***$2");
     return masked.length() > 120 ? masked.substring(0, 120) + "..." : masked;
   }
 

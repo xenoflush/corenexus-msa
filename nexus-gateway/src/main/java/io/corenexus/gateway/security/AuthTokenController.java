@@ -1,17 +1,23 @@
 package io.corenexus.gateway.security;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.corenexus.core.api.ApiResponse;
 import io.corenexus.core.exception.ErrorCode;
 import io.corenexus.core.security.NexusJwtTokenProvider;
 import io.corenexus.core.security.NexusJwtTokenProvider.NexusPrincipal;
+import io.corenexus.core.security.NexusJwtTokenProvider.TokenDetails;
 import io.corenexus.core.security.NexusSecurityProperties;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
@@ -24,6 +30,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
 
 /**
  * Issues Stateless JWT Bearer tokens and verifies active caller identity at Gateway edge.
@@ -36,21 +43,30 @@ public class AuthTokenController {
   private static final Set<String> STRICT_PROFILES = Set.of("docker", "prod", "staging");
   private static final String DEV_ONLY_DEMO_PASSCODE = "nexus-demo-2026!";
   private static final int MIN_STRICT_PASSCODE_LENGTH = 12;
+  private static final int MAX_LOGIN_FAILURES = 5;
+  private static final Duration LOCKOUT_DURATION = Duration.ofMinutes(5);
 
   private final NexusJwtTokenProvider tokenProvider;
   private final NexusSecurityProperties securityProperties;
   private final PasswordEncoder passwordEncoder;
+  private final TokenBlacklistStore tokenBlacklistStore;
   private final Map<String, RoleUser> userRegistry;
+  private final Cache<String, AtomicInteger> failedAttempts = Caffeine.newBuilder()
+      .maximumSize(10_000)
+      .expireAfterWrite(LOCKOUT_DURATION)
+      .build();
 
   public AuthTokenController(
       NexusJwtTokenProvider tokenProvider,
       NexusSecurityProperties securityProperties,
       PasswordEncoder passwordEncoder,
-      Environment environment
+      Environment environment,
+      TokenBlacklistStore tokenBlacklistStore
   ) {
     this.tokenProvider = tokenProvider;
     this.securityProperties = securityProperties;
     this.passwordEncoder = passwordEncoder;
+    this.tokenBlacklistStore = tokenBlacklistStore;
     String demoSecret = resolveDemoPasscode(environment);
     String encoded = passwordEncoder.encode(demoSecret);
     this.userRegistry = Map.of(
@@ -64,12 +80,29 @@ public class AuthTokenController {
   @PostMapping("/login")
   public ResponseEntity<ApiResponse<?>> login(@Valid @RequestBody LoginRequest request) {
     String username = request.username().trim().toLowerCase();
+    AtomicInteger failures = failedAttempts.getIfPresent(username);
+    if (failures != null && failures.get() >= MAX_LOGIN_FAILURES) {
+      log.warn("계정 잠금 차단 - username: {}, failCount: {}", username, failures.get());
+      return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+          .body(ApiResponse.error(
+              ErrorCode.RATE_LIMIT_EXCEEDED.getCode(),
+              "로그인 연속 실패로 계정이 일시 잠겼습니다. 5분 후 다시 시도해 주세요."));
+    }
     RoleUser user = userRegistry.get(username);
     if (user == null || !passwordEncoder.matches(request.password(), user.passwordHash())) {
-      log.warn("로그인 실패 - username: {}", username);
+      AtomicInteger counter = failedAttempts.get(username, k -> new AtomicInteger(0));
+      int current = counter.incrementAndGet();
+      log.warn("로그인 실패 - username: {}, failCount: {}", username, current);
+      if (current >= MAX_LOGIN_FAILURES) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+            .body(ApiResponse.error(
+                ErrorCode.RATE_LIMIT_EXCEEDED.getCode(),
+                "로그인 연속 5회 실패로 계정이 5분간 잠겼습니다."));
+      }
       return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
           .body(ApiResponse.error(ErrorCode.UNAUTHORIZED.getCode(), "아이디 또는 비밀번호가 올바르지 않습니다."));
     }
+    failedAttempts.invalidate(username);
     String token = tokenProvider.generateAccessToken(user.username(), user.roles());
     log.info("JWT 로그인 성공 - username: {}, roles: {}", user.username(), user.roles());
     return ResponseEntity.ok(ApiResponse.ok(new AuthTokenView(
@@ -80,6 +113,29 @@ public class AuthTokenController {
         user.displayName(),
         user.roles()
     )));
+  }
+
+  @PostMapping("/logout")
+  public Mono<ResponseEntity<ApiResponse<Void>>> logout(
+      @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authHeader
+  ) {
+    if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+      return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+          .body(ApiResponse.error(ErrorCode.UNAUTHORIZED.getCode(), ErrorCode.UNAUTHORIZED.getDefaultMessage())));
+    }
+    TokenDetails details;
+    try {
+      details = tokenProvider.parseDetailed(authHeader.substring(7).trim());
+    } catch (Exception ex) {
+      return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+          .body(ApiResponse.error(ErrorCode.UNAUTHORIZED.getCode(), ErrorCode.UNAUTHORIZED.getDefaultMessage())));
+    }
+    Duration remaining = Duration.between(Instant.now(), details.expiresAt());
+    return tokenBlacklistStore.revoke(details.jti(), remaining)
+        .then(Mono.fromSupplier(() -> {
+          log.info("JWT 로그아웃 폐기 완료 - username: {}", details.username());
+          return ResponseEntity.ok(ApiResponse.<Void>ok("로그아웃 및 토큰 폐기가 완료되었습니다.", null));
+        }));
   }
 
   @GetMapping("/me")

@@ -7,9 +7,11 @@ import io.corenexus.core.event.NexusEvents.ProductPublishedPayload;
 import io.corenexus.core.event.NexusEvents.ProductUpsertedPayload;
 import io.corenexus.core.messaging.IdempotentEventExecutor;
 import io.corenexus.core.messaging.InternalEventHandler;
+import io.corenexus.core.messaging.KafkaEventSignatureVerifier;
 import io.corenexus.orderfulfill.client.RemoteLookupPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
@@ -57,12 +59,14 @@ public class OrderCatalogEventConsumer implements InternalEventHandler {
 
     private final ObjectMapper objectMapper;
     private final IdempotentEventExecutor idempotentExecutor;
+    private final KafkaEventSignatureVerifier signatureVerifier;
     private final OrderCatalogEventConsumer consumer;
 
     @KafkaListener(topics = EventTopics.CATALOG_EVENTS, groupId = CONSUMER_GROUP)
-    public void onKafkaMessage(String rawEnvelopeJson, Acknowledgment acknowledgment) {
+    public void onKafkaMessage(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
       try {
-        EventEnvelope envelope = objectMapper.readValue(rawEnvelopeJson, EventEnvelope.class);
+        EventEnvelope envelope = objectMapper.readValue(record.value(), EventEnvelope.class);
+        signatureVerifier.verifyOrThrow(record, envelope);
         idempotentExecutor.executeOnce(envelope, CONSUMER_GROUP, consumer::handleEvent);
         if (acknowledgment != null) {
           acknowledgment.acknowledge();

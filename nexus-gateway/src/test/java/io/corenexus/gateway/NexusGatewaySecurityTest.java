@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.corenexus.core.security.NexusJwtTokenProvider;
 import io.corenexus.core.security.NexusSecurityProperties;
 import io.corenexus.gateway.security.AuthTokenController;
+import io.corenexus.gateway.security.CaffeineTokenBlacklistStore;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -42,6 +43,7 @@ class NexusGatewaySecurityTest {
         .expectStatus().isUnauthorized()
         .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
         .expectHeader().valueEquals("X-Frame-Options", "DENY")
+        .expectHeader().valueEquals("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         .expectHeader().valueEquals("Content-Security-Policy", "default-src 'self'");
 
     // Spoofed or direct /internal route must be blocked at Gateway
@@ -88,7 +90,7 @@ class NexusGatewaySecurityTest {
     dockerEnv.setActiveProfiles("docker");
     NexusSecurityProperties props = new NexusSecurityProperties(dockerEnv);
     assertThatThrownBy(() -> new AuthTokenController(
-        tokenProvider, props, new BCryptPasswordEncoder(4), dockerEnv))
+        tokenProvider, props, new BCryptPasswordEncoder(4), dockerEnv, new CaffeineTokenBlacklistStore()))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("NEXUS_DEMO_PASSCODE");
   }

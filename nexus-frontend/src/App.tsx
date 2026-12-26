@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, CreditCard, Layers, Lock, Network, Radio, ShoppingCart, Users } from 'lucide-react';
-import { extractErrorMessage, nexusApi, setAuthToken } from './api/nexusApi';
+import { extractErrorMessage, nexusApi, setAuthToken, setUnauthorizedHandler } from './api/nexusApi';
 import type {
   AuthTokenView,
   BillingSummaryView,
@@ -138,6 +138,17 @@ export const App: React.FC = () => {
     void loadAll();
   }, [loadAll]);
 
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setSession(null);
+      setParties([]);
+      setOrders([]);
+      setCharges([]);
+      setFeedback({ type: 'error', message: '세션이 만료되었거나 폐기되었습니다. 다시 로그인해 주세요.' });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -150,13 +161,19 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleLogout = () => {
-    setAuthToken(null);
-    setSession(null);
-    setParties([]);
-    setOrders([]);
-    setCharges([]);
-    setFeedback({ type: 'ok', message: '로그아웃되었습니다. JWT 메모리가 초기화되었습니다.' });
+  const handleLogout = async () => {
+    try {
+      await nexusApi.logout();
+    } catch {
+      // Clear local session even if server token is already expired or unreachable.
+    } finally {
+      setAuthToken(null);
+      setSession(null);
+      setParties([]);
+      setOrders([]);
+      setCharges([]);
+      setFeedback({ type: 'ok', message: '로그아웃되었습니다. 서버 JWT 블랙리스트 폐기 및 메모리 초기화 완료.' });
+    }
   };
 
   const handleFeedback = (type: 'ok' | 'error', message: string) => setFeedback({ type, message });

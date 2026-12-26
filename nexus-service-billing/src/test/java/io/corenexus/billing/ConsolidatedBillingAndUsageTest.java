@@ -18,6 +18,7 @@ import io.corenexus.billing.repository.BillingPartyRefRepository;
 import io.corenexus.billing.repository.BillingProductRefRepository;
 import io.corenexus.billing.repository.BillingUsageLedgerRepository;
 import io.corenexus.billing.service.BillingDomainService;
+import io.corenexus.core.event.NexusEvents.OrderCancelledPayload;
 import io.corenexus.core.event.NexusEvents.OrderConvertedPayload;
 import io.corenexus.core.event.NexusEvents.OrderSnapshotPayload;
 import io.corenexus.core.event.NexusEvents.PartyAccountUpsertedPayload;
@@ -197,5 +198,64 @@ class ConsolidatedBillingAndUsageTest {
         "ORD-601-NEW", "ORD-601-1", 601L, null, "ONE_STOP_CONVERSION", "P-ONE", firstDay));
     assertThat(convCredit.getChargeType()).isEqualTo("CONVERSION_SETTLEMENT");
     assertThat(convCredit.getProratedAmount()).isEqualByComparingTo("-20000");
+  }
+
+  @Test
+  void propagatesSecondBillingAccountBlocksBolaAndExcludesCancelledLinesFromBundleDiscount() throws Exception {
+    LocalDate firstDay = LocalDate.now().withDayOfMonth(1);
+    String billingYm = firstDay.format(DateTimeFormatter.ofPattern("yyyyMM"));
+
+    billingService.upsertPartyRef(new PartyUpsertedPayload(701L, "다계정고객", "010-****-3333", "ACTIVE"));
+    billingService.upsertBillingAccountRef(
+        new PartyAccountUpsertedPayload(9101L, 701L, "기본 개인계정", "PERSONAL", "N"));
+    billingService.upsertBillingAccountRef(
+        new PartyAccountUpsertedPayload(9102L, 701L, "가족 결합계정", "FAMILY_BUNDLE", "Y"));
+    billingService.upsertPublishedProductRef(new ProductPublishedPayload(
+        "P-ACC", "계정분리상품", "WIRELESS", "MOBILE_BRAND", "FLAT",
+        new BigDecimal("30000"), BigDecimal.ZERO, 1, "PUBLISHED", true));
+
+    billingService.upsertOrderRef(new OrderSnapshotPayload(
+        "ORD-701-A", 701L, "P-ACC", null, null, "WIRELESS", "COMPLETED", 9102L));
+    billingService.recordInitialCharge(new ServiceActivatedPayload(
+        "ORD-701-A", "SO-701-A", 701L, "P-ACC", null, null, firstDay, 9102L));
+
+    String billingToken = tokenProvider.generateAccessToken("billing1", List.of("ROLE_BILLING_ADMIN"));
+    String engineerToken = tokenProvider.generateAccessToken("engineer1", List.of("ROLE_ENGINEER"));
+
+    mockMvc.perform(get("/api/v1/billing/account-statements")
+            .param("billingYm", billingYm)
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + billingToken))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.items[?(@.accountId==9102)].grandTotal").value(30000));
+
+    // Engineer must be blocked from billing GET endpoints (domain-scoped RBAC).
+    mockMvc.perform(get("/api/v1/billing/charges")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + engineerToken))
+        .andExpect(status().isForbidden());
+
+    // Cross-party BOLA attempt must fail with FORBIDDEN.
+    assertThatThrownBy(() -> billingService.recordUsageCharge(new UsageMeteredPayload(
+        "USG-BOLA", "ORD-701-A", 999L, 9102L, "AI_TOKEN", BigDecimal.TEN, billingYm)))
+        .isInstanceOf(BusinessException.class)
+        .extracting(ex -> ((BusinessException) ex).getErrorCode())
+        .isEqualTo(ErrorCode.FORBIDDEN);
+
+    assertThatThrownBy(() -> billingService.applyBundleCrossDiscount(999L, "ORD-701-A", billingYm))
+        .isInstanceOf(BusinessException.class)
+        .extracting(ex -> ((BusinessException) ex).getErrorCode())
+        .isEqualTo(ErrorCode.FORBIDDEN);
+
+    // Cancel one of two lines and verify cross-discount rejects the remaining single active line.
+    billingService.upsertOrderRef(new OrderSnapshotPayload(
+        "ORD-701-B", 701L, "P-ACC", null, null, "WIRED", "COMPLETED", 9102L));
+    billingService.recordInitialCharge(new ServiceActivatedPayload(
+        "ORD-701-B", "SO-701-B", 701L, "P-ACC", null, null, firstDay, 9102L));
+    billingService.recordCancelAdjustment(new OrderCancelledPayload(
+        "ORD-701-B", "SO-701-B", 701L, "당일 취소", firstDay));
+
+    assertThatThrownBy(() -> billingService.applyBundleCrossDiscount(701L, "ORD-701-A", billingYm))
+        .isInstanceOf(BusinessException.class)
+        .extracting(ex -> ((BusinessException) ex).getErrorCode())
+        .isEqualTo(ErrorCode.INVALID_REQUEST);
   }
 }

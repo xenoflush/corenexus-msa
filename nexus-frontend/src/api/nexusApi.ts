@@ -29,9 +29,14 @@ import type {
 } from '../types/nexus';
 
 let inMemoryAccessToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
 
 export const setAuthToken = (token: string | null): void => {
   inMemoryAccessToken = token;
+};
+
+export const setUnauthorizedHandler = (handler: (() => void) | null): void => {
+  unauthorizedHandler = handler;
 };
 
 const client = axios.create({
@@ -45,6 +50,24 @@ client.interceptors.request.use((config) => {
   }
   return config;
 });
+
+client.interceptors.response.use(
+  (response) => response,
+  (error: unknown) => {
+    if (axios.isAxiosError(error)) {
+      const requestUrl = error.config?.url ?? '';
+      if (
+        error.response?.status === 401 &&
+        !requestUrl.includes('/auth/login') &&
+        inMemoryAccessToken !== null
+      ) {
+        inMemoryAccessToken = null;
+        unauthorizedHandler?.();
+      }
+    }
+    return Promise.reject(error);
+  }
+);
 
 const unwrap = <T>(res: { data: ApiResponse<T> }): T => res.data.data;
 
@@ -64,6 +87,7 @@ export const extractErrorMessage = (error: unknown): string => {
 export const nexusApi = {
   login: (username: string, password: string) =>
     client.post<ApiResponse<AuthTokenView>>('/auth/login', { username, password }).then(unwrap),
+  logout: () => client.post<ApiResponse<unknown>>('/auth/logout').then(unwrap),
 
   getTopology: () => client.get<ApiResponse<ServiceHealthView[]>>('/msa/topology').then(unwrap),
 
@@ -100,12 +124,20 @@ export const nexusApi = {
     client.post<ApiResponse<ProductSpec>>('/epc/products', payload).then(unwrap),
   publishProduct: (productCode: string) =>
     client.post<ApiResponse<ProductSpec>>(`/epc/products/${encodeURIComponent(productCode)}/publish`).then(unwrap),
+  retireProduct: (productCode: string) =>
+    client.post<ApiResponse<ProductSpec>>(`/epc/products/${encodeURIComponent(productCode)}/retire`).then(unwrap),
   addBundleComponent: (
     productCode: string,
     payload: { componentProductCode: string; sortOrder: number; required: boolean }
   ) =>
     client
       .post<ApiResponse<ProductSpec>>(`/epc/products/${encodeURIComponent(productCode)}/components`, payload)
+      .then(unwrap),
+  removeBundleComponent: (productCode: string, componentProductCode: string) =>
+    client
+      .delete<ApiResponse<ProductSpec>>(
+        `/epc/products/${encodeURIComponent(productCode)}/components/${encodeURIComponent(componentProductCode)}`
+      )
       .then(unwrap),
   getOfferings: (productCode?: string, page = 0, size = 50) =>
     client.get<ApiResponse<PageResult<OfferingSpec>>>('/offerings', { params: { productCode, page, size } }).then(unwrap),

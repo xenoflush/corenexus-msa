@@ -140,8 +140,13 @@ class BundleAndConversionOrderTest {
     assertThat(completed.serviceOrders())
         .allMatch(so -> ServiceOrderStatus.ACTIVATED.name().equals(so.serviceStatus()));
     assertThat(outboxEventRepository.findAll())
+        .anyMatch(ev -> "OrderSnapshotPayload".equals(ev.getEventType())
+            && ev.getAggregateId().equals(created.orderNo())
+            && ev.getPayloadJson().contains("\"billingAccountId\":77"));
+    assertThat(outboxEventRepository.findAll())
         .anyMatch(ev -> "ServiceActivatedPayload".equals(ev.getEventType())
-            && ev.getAggregateId().equals(created.orderNo()));
+            && ev.getAggregateId().equals(created.orderNo())
+            && ev.getPayloadJson().contains("\"billingAccountId\":77"));
   }
 
   @Test
@@ -177,6 +182,15 @@ class BundleAndConversionOrderTest {
 
     assertThatThrownBy(() -> orderService.createOrder(new CreateOrderCommand(
         "IDEMP-DRAFT-1", 3L, "DRAFT-AI", null, null, "AI_SUBSCRIPTION", "NEW", null)))
+        .isInstanceOf(BusinessException.class)
+        .extracting(ex -> ((BusinessException) ex).getErrorCode())
+        .isEqualTo(ErrorCode.PRODUCT_NOT_AVAILABLE);
+
+    when(remoteLookupPort.fetchProduct("RETIRED-5G")).thenReturn(new RemoteProduct(
+        "RETIRED-5G", "판매종료 5G", "WIRELESS", new BigDecimal("59000"),
+        "CFS-5G", "RFS-MSISDN-5G", false, "MOBILE_BRAND", "FLAT", BigDecimal.ZERO, "RETIRED", List.of()));
+    assertThatThrownBy(() -> orderService.createOrder(new CreateOrderCommand(
+        "IDEMP-RETIRED-1", 3L, "RETIRED-5G", null, null, "WIRELESS", "NEW", null)))
         .isInstanceOf(BusinessException.class)
         .extracting(ex -> ((BusinessException) ex).getErrorCode())
         .isEqualTo(ErrorCode.PRODUCT_NOT_AVAILABLE);

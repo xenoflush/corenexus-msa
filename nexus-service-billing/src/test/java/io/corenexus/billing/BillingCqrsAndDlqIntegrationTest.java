@@ -20,6 +20,7 @@ import io.corenexus.core.event.NexusEvents.ServiceActivatedPayload;
 import io.corenexus.core.messaging.DeadLetterEvent;
 import io.corenexus.core.messaging.DeadLetterEventRepository;
 import io.corenexus.core.messaging.IdempotentEventExecutor;
+import io.corenexus.core.security.InternalEventHmacSigner;
 import io.corenexus.core.web.MessagingMonitorController;
 import io.corenexus.core.web.MessagingMonitorController.DeadLetterSummaryView;
 import java.math.BigDecimal;
@@ -29,6 +30,7 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestConstructor;
 import org.springframework.test.context.TestPropertySource;
@@ -111,7 +113,10 @@ class BillingCqrsAndDlqIntegrationTest {
     // Simulate DLQ when product snapshot is missing, then sync snapshot and recover via Replay
     EventEnvelope missingProdEnv = envelope("EVT-MISS-1", "ServiceActivatedPayload", EventTopics.ORDER_EVENTS, "ORD-2",
         new ServiceActivatedPayload("ORD-2", "SO-ORD-2", 1L, "LATE-PROD", null, "PTN-1", day1));
-    assertThatThrownBy(() -> monitorController.receiveInternalEvent(missingProdEnv))
+    MockHttpServletRequest signedReq = new MockHttpServletRequest();
+    signedReq.addHeader(InternalEventHmacSigner.HEADER_EVENT_ID, missingProdEnv.eventId());
+    signedReq.addHeader(InternalEventHmacSigner.HEADER_TOPIC, missingProdEnv.topicName());
+    assertThatThrownBy(() -> monitorController.receiveInternalEvent(missingProdEnv, signedReq))
         .isInstanceOf(IllegalStateException.class);
 
     List<DeadLetterEvent> dlqs = deadLetterRepository.findTop100ByOrderByCreatedAtDesc();

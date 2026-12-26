@@ -135,9 +135,13 @@ public class BillingDomainService {
     String brand = productRefRepository.findById(payload.productCode())
         .map(BillingProductRef::getEntityBrand)
         .orElse("MOBILE_BRAND");
-    Long accountId = accountRefRepository.findFirstByPartyIdOrderByAccountIdAsc(payload.partyId())
-        .map(BillingAccountRef::getAccountId)
-        .orElse(ref.getBillingAccountId());
+    Long accountId = payload.billingAccountId() != null
+        ? payload.billingAccountId()
+        : (ref.getBillingAccountId() != null
+            ? ref.getBillingAccountId()
+            : accountRefRepository.findFirstByPartyIdOrderByAccountIdAsc(payload.partyId())
+                .map(BillingAccountRef::getAccountId)
+                .orElse(null));
     ref.linkAccountAndBrand(accountId, brand);
     orderRefRepository.save(ref);
   }
@@ -161,16 +165,13 @@ public class BillingDomainService {
     ChargeBreakdown breakdown = computeProratedBreakdown(
         product.getMonthlyFee(), discountRate, commissionRate, activatedDate);
 
-    Long accountId = resolveAccountId(payload.productOrderNo(), payload.partyId(), null);
-    String chargeType = "AI_SUBSCRIPTION".equalsIgnoreCase(product.getLineType())
-        ? "INITIAL"
-        : "INITIAL";
+    Long accountId = resolveAccountId(payload.productOrderNo(), payload.partyId(), payload.billingAccountId());
 
     BillingCharge saved = chargeRepository.saveAndFlush(new BillingCharge(
         payload.partyId(),
         accountId,
         payload.productOrderNo(),
-        chargeType,
+        "INITIAL",
         product.getEntityBrand(),
         activatedDate.format(YM_FMT),
         breakdown.baseAmount(),
@@ -194,6 +195,9 @@ public class BillingDomainService {
     BillingOrderRef orderRef = orderRefRepository.findById(payload.orderNo())
         .orElseThrow(() -> new BusinessException(
             ErrorCode.RESOURCE_NOT_FOUND, "사용량 과금 대상 주문 스냅샷이 없습니다: " + payload.orderNo()));
+    if (!orderRef.getPartyId().equals(payload.partyId())) {
+      throw new BusinessException(ErrorCode.FORBIDDEN, "주문의 소유 고객과 요청 고객이 일치하지 않습니다.");
+    }
     BillingProductRef product = productRefRepository.findById(orderRef.getProductCode())
         .orElseThrow(() -> new BusinessException(
             ErrorCode.RESOURCE_NOT_FOUND, "상품 스냅샷이 동기화되지 않았습니다: " + orderRef.getProductCode()));
@@ -229,12 +233,18 @@ public class BillingDomainService {
     if (chargeRepository.existsByOrderNoAndChargeType(orderNo, "BUNDLE_CROSS_DISCOUNT")) {
       return chargeRepository.findByOrderNoAndChargeType(orderNo, "BUNDLE_CROSS_DISCOUNT").orElseThrow();
     }
-    String ym = (billingYm == null || billingYm.isBlank()) ? LocalDate.now().format(YM_FMT) : billingYm.trim();
-    long eligibleInitials = chargeRepository.countByPartyIdAndChargeTypeAndBillingYm(partyId, "INITIAL", ym);
-    if (eligibleInitials < 2) {
-      throw new BusinessException(ErrorCode.INVALID_REQUEST, "유무선·미디어 결합 교차할인은 동일 고객의 2회선 이상 개통 시 적용됩니다.");
+    BillingOrderRef orderRef = orderRefRepository.findById(orderNo)
+        .orElseThrow(() -> new BusinessException(
+            ErrorCode.RESOURCE_NOT_FOUND, "교차할인 대상 주문 스냅샷이 없습니다: " + orderNo));
+    if (!orderRef.getPartyId().equals(partyId)) {
+      throw new BusinessException(ErrorCode.FORBIDDEN, "주문의 소유 고객과 요청 고객이 일치하지 않습니다.");
     }
-    Long accountId = resolveAccountId(orderNo, partyId, null);
+    String ym = (billingYm == null || billingYm.isBlank()) ? LocalDate.now().format(YM_FMT) : billingYm.trim();
+    long eligibleInitials = chargeRepository.countActiveInitialLinesByPartyAndYm(partyId, ym);
+    if (eligibleInitials < 2) {
+      throw new BusinessException(ErrorCode.INVALID_REQUEST, "유무선·미디어 결합 교차할인은 동일 고객의 유효 2회선 이상 유지 시 적용됩니다.");
+    }
+    Long accountId = resolveAccountId(orderNo, partyId, orderRef.getBillingAccountId());
     BillingCharge discount = chargeRepository.saveAndFlush(new BillingCharge(
         partyId, accountId, orderNo, "BUNDLE_CROSS_DISCOUNT", "MOBILE_BRAND", ym,
         BigDecimal.ZERO, DEFAULT_BUNDLE_DISCOUNT.abs(), DEFAULT_BUNDLE_DISCOUNT, BigDecimal.ZERO));

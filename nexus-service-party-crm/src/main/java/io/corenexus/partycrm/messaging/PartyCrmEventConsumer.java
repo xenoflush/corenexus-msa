@@ -8,9 +8,12 @@ import io.corenexus.core.messaging.InternalEventHandler;
 import io.corenexus.partycrm.domain.CrmOrderRef;
 import io.corenexus.partycrm.repository.CrmOrderRefRepository;
 import io.corenexus.core.event.NexusEvents.OrderCancelledPayload;
+import io.corenexus.core.event.NexusEvents.OrderConvertedPayload;
 import io.corenexus.core.event.NexusEvents.OrderSnapshotPayload;
+import io.corenexus.core.messaging.KafkaEventSignatureVerifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
@@ -50,6 +53,12 @@ public class PartyCrmEventConsumer implements InternalEventHandler {
           ref.applySnapshot(ref.getProductCode(), ref.getOrderChannel(), "CANCELLED");
           orderRefRepository.save(ref);
         });
+      } else if ("OrderConvertedPayload".equals(envelope.eventType())) {
+        OrderConvertedPayload p = objectMapper.readValue(envelope.payloadJson(), OrderConvertedPayload.class);
+        orderRefRepository.findById(p.sourceOrderNo()).ifPresent(ref -> {
+          ref.applySnapshot(ref.getProductCode(), ref.getOrderChannel(), "CONVERTED");
+          orderRefRepository.save(ref);
+        });
       }
       log.debug("CRM CQRS 주문 스냅샷 반영 완료 - eventType: {}, aggregateId: {}",
           envelope.eventType(), envelope.aggregateId());
@@ -66,11 +75,13 @@ public class PartyCrmEventConsumer implements InternalEventHandler {
     private final ObjectMapper objectMapper;
     private final IdempotentEventExecutor idempotentExecutor;
     private final PartyCrmEventConsumer consumer;
+    private final KafkaEventSignatureVerifier signatureVerifier;
 
     @KafkaListener(topics = EventTopics.ORDER_EVENTS, groupId = CONSUMER_GROUP)
-    public void onKafkaMessage(String rawEnvelopeJson, Acknowledgment acknowledgment) {
+    public void onKafkaMessage(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
       try {
-        EventEnvelope envelope = objectMapper.readValue(rawEnvelopeJson, EventEnvelope.class);
+        EventEnvelope envelope = objectMapper.readValue(record.value(), EventEnvelope.class);
+        signatureVerifier.verifyOrThrow(record, envelope);
         idempotentExecutor.executeOnce(envelope, CONSUMER_GROUP, consumer::handleEvent);
         if (acknowledgment != null) {
           acknowledgment.acknowledge();

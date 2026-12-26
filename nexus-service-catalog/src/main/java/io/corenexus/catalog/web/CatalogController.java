@@ -20,6 +20,7 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -80,6 +81,21 @@ public class CatalogController {
   @PostMapping("/epc/products/{productCode}/publish")
   public ApiResponse<ProductDto> publishProduct(@PathVariable String productCode) {
     return ApiResponse.ok("상품이 대리점 및 주문 채널에 즉시 배포되었습니다.", catalogService.publishProduct(productCode));
+  }
+
+  @PostMapping("/epc/products/{productCode}/retire")
+  public ApiResponse<ProductDto> retireProduct(@PathVariable String productCode) {
+    return ApiResponse.ok("상품이 판매 종료(RETIRED) 처리되어 주문 채널에서 즉시 제외되었습니다.",
+        catalogService.retireProduct(productCode));
+  }
+
+  @DeleteMapping("/epc/products/{productCode}/components/{componentProductCode}")
+  public ApiResponse<ProductDto> removeBundleComponent(
+      @PathVariable String productCode,
+      @PathVariable String componentProductCode
+  ) {
+    return ApiResponse.ok("결합 상품 구성품이 제거되었습니다.",
+        catalogService.removeBundleComponent(productCode, componentProductCode));
   }
 
   @GetMapping("/offerings")

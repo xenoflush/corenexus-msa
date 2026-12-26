@@ -1,0 +1,77 @@
+name: CoreNexus MSA CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  backend-build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Run Gradle tests and bootJar
+        run: |
+          chmod +x gradlew
+          ./gradlew test bootJar --console=plain
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nexus-frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: nexus-frontend/package-lock.json
+
+      - name: Install dependencies and build
+        run: |
+          npm ci
+          npm run build
+
+  static-security-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify coding and secret hygiene rules
+        run: |
+          set -euo pipefail
+          if grep -rn "@Autowired" --include="*.java" */src/main; then
+            echo "ERROR: @Autowired found in main sources"
+            exit 1
+          fi
+          if grep -rnE "System\.(out|err)\." --include="*.java" */src/main; then
+            echo "ERROR: System.out/err found in main sources"
+            exit 1
+          fi
+          if grep -rnE "\bvar\s+" --include="*.ts" --include="*.tsx" nexus-frontend/src; then
+            echo "ERROR: var keyword found in frontend sources"
+            exit 1
+          fi
+          if git ls-files | grep -E '(^|/)\.env$'; then
+            echo "ERROR: .env file tracked in git"
+            exit 1
+          fi
+          echo "Static security audit passed."

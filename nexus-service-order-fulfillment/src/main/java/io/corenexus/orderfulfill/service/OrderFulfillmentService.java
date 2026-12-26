@@ -406,7 +406,8 @@ public class OrderFulfillmentService {
     outboxPublisher.publish("PRODUCT_ORDER", newOrder.getOrderNo(), EventTopics.ORDER_EVENTS,
         new ServiceActivatedPayload(
             newOrder.getOrderNo(), newSo.getServiceOrderNo(), newOrder.getPartyId(),
-            newOrder.getProductCode(), newOrder.getOfferingCode(), newOrder.getPartnerCode(), LocalDate.now()));
+            newOrder.getProductCode(), newOrder.getOfferingCode(), newOrder.getPartnerCode(),
+            LocalDate.now(), newOrder.getBillingAccountId()));
     outboxPublisher.publish("PRODUCT_ORDER", newOrder.getOrderNo(), EventTopics.ORDER_EVENTS,
         new OrderConvertedPayload(
             newOrder.getOrderNo(), sourceOrderNo, newOrder.getPartyId(),
@@ -674,7 +675,8 @@ public class OrderFulfillmentService {
             order.getProductCode(),
             order.getOfferingCode(),
             order.getPartnerCode(),
-            LocalDate.now()));
+            LocalDate.now(),
+            order.getBillingAccountId()));
   }
 
   private void publishOrderSnapshot(ProductOrder order) {
@@ -686,7 +688,8 @@ public class OrderFulfillmentService {
             order.getOfferingCode(),
             order.getPartnerCode(),
             order.getOrderChannel(),
-            order.getOrderStatus().name()));
+            order.getOrderStatus().name(),
+            order.getBillingAccountId()));
   }
 
   private ResourceFulfilmentTask getModifiableWiredTask(Long taskId) {

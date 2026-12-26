@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type {
+  AiAuditView,
   AiPlanRecommendationView,
   AiTicketAssistView,
   BillingAccountDto,
@@ -44,6 +45,20 @@ export const CrmPartyPage: React.FC<CrmPartyPageProps> = ({
 
   const [aiPlanView, setAiPlanView] = useState<AiPlanRecommendationView | null>(null);
   const [aiTicketView, setAiTicketView] = useState<AiTicketAssistView | null>(null);
+  const [aiAudits, setAiAudits] = useState<AiAuditView[]>([]);
+
+  const loadAiAudits = useCallback(async () => {
+    try {
+      const page = await nexusApi.getAiAudits(0, 20);
+      setAiAudits(page.items);
+    } catch {
+      setAiAudits([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAiAudits();
+  }, [loadAiAudits]);
 
   const [ticketPartyId, setTicketPartyId] = useState('');
   const [relatedOrderNo, setRelatedOrderNo] = useState('');
@@ -114,6 +129,7 @@ export const CrmPartyPage: React.FC<CrmPartyPageProps> = ({
     try {
       const result = await nexusApi.getAiPlanRecommendations(partyId);
       setAiPlanView(result);
+      await loadAiAudits();
       onFeedback('ok', `가명키(${result.pseudonymKey}) 기반 비식별 AI 요금 추천이 완료되었습니다.`);
     } catch (err) {
       onFeedback('error', extractErrorMessage(err));
@@ -124,6 +140,7 @@ export const CrmPartyPage: React.FC<CrmPartyPageProps> = ({
     try {
       const result = await nexusApi.assistTicketWithAi(ticketId);
       setAiTicketView(result);
+      await loadAiAudits();
       onFeedback('ok', `티켓(#${ticketId}) 비식별 AI 상담·리텐션 분석이 완료되었습니다.`);
     } catch (err) {
       onFeedback('error', extractErrorMessage(err));
@@ -372,6 +389,39 @@ export const CrmPartyPage: React.FC<CrmPartyPageProps> = ({
                   </td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="page-header" style={{ marginBottom: 12 }}>
+          <h3 style={{ margin: 0 }}>Zero-PII 클라우드 AI 감사 원장</h3>
+          <button type="button" className="btn btn-secondary" onClick={() => void loadAiAudits()}>
+            감사 로그 새로고침
+          </button>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>ID</th><th>가명키</th><th>요청유형</th><th>AI공급자</th><th>추천코드</th><th>비식별 컨텍스트</th><th>일시</th></tr>
+            </thead>
+            <tbody>
+              {aiAudits.length === 0 ? (
+                <tr><td colSpan={7}>표시할 AI 감사 기록이 없습니다 (AGENT / ADMIN 권한 필요).</td></tr>
+              ) : (
+                aiAudits.map((audit) => (
+                  <tr key={audit.auditId}>
+                    <td>#{audit.auditId}</td>
+                    <td><code>{audit.pseudonymKey}</code></td>
+                    <td><code>{audit.requestType}</code></td>
+                    <td>{audit.modelProvider}</td>
+                    <td><code>{audit.recommendedCodes || '-'}</code></td>
+                    <td><code>{audit.sanitizedContext}</code></td>
+                    <td>{audit.createdAt}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

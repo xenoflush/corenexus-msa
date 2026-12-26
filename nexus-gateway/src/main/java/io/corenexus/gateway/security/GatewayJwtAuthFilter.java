@@ -5,7 +5,7 @@ import io.corenexus.core.api.ApiResponse;
 import io.corenexus.core.exception.ErrorCode;
 import io.corenexus.core.security.InternalEventHmacSigner;
 import io.corenexus.core.security.NexusJwtTokenProvider;
-import io.corenexus.core.security.NexusJwtTokenProvider.NexusPrincipal;
+import io.corenexus.core.security.NexusJwtTokenProvider.TokenDetails;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
@@ -32,6 +32,7 @@ public class GatewayJwtAuthFilter implements WebFilter, Ordered {
   private static final String BEARER_PREFIX = "Bearer ";
 
   private final NexusJwtTokenProvider tokenProvider;
+  private final TokenBlacklistStore tokenBlacklistStore;
   private final ObjectMapper objectMapper;
 
   @Override
@@ -71,22 +72,29 @@ public class GatewayJwtAuthFilter implements WebFilter, Ordered {
     }
 
     String token = authHeader.substring(BEARER_PREFIX.length()).trim();
-    NexusPrincipal principal;
+    TokenDetails details;
     try {
-      principal = tokenProvider.parseAndValidate(token);
+      details = tokenProvider.parseDetailed(token);
     } catch (Exception ex) {
       log.warn("Gateway JWT 검증 실패 - path: {}, reason: {}", path, ex.getMessage());
       return writeError(sanitizedExchange, HttpStatus.UNAUTHORIZED,
           ErrorCode.UNAUTHORIZED.getCode(), "유효하지 않거나 만료된 인증 토큰입니다.");
     }
 
-    if (requiresAdminRole(path, method) && !principal.roles().contains("ROLE_ADMIN")) {
-      log.warn("Gateway ADMIN 권한 거부 - user: {}, path: {}", principal.username(), path);
-      return writeError(sanitizedExchange, HttpStatus.FORBIDDEN,
-          ErrorCode.FORBIDDEN.getCode(), ErrorCode.FORBIDDEN.getDefaultMessage());
-    }
-
-    return chain.filter(sanitizedExchange);
+    return tokenBlacklistStore.isRevoked(details.jti())
+        .flatMap(revoked -> {
+          if (Boolean.TRUE.equals(revoked)) {
+            log.warn("Gateway 폐기된 JWT 차단 - user: {}, path: {}", details.username(), path);
+            return writeError(sanitizedExchange, HttpStatus.UNAUTHORIZED,
+                ErrorCode.UNAUTHORIZED.getCode(), "로그아웃되어 폐기된 인증 토큰입니다.");
+          }
+          if (requiresAdminRole(path, method) && !details.roles().contains("ROLE_ADMIN")) {
+            log.warn("Gateway ADMIN 권한 거부 - user: {}, path: {}", details.username(), path);
+            return writeError(sanitizedExchange, HttpStatus.FORBIDDEN,
+                ErrorCode.FORBIDDEN.getCode(), ErrorCode.FORBIDDEN.getDefaultMessage());
+          }
+          return chain.filter(sanitizedExchange);
+        });
   }
 
   private boolean isPublicEndpoint(String path, String method) {

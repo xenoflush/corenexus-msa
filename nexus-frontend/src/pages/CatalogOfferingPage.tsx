@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { OfferingSpec, PartnerPolicy, ProductSpec } from '../types/nexus';
 import { formatWon, StatusBadge } from '../components/StatusBadge';
 import { extractErrorMessage, nexusApi } from '../api/nexusApi';
@@ -29,6 +29,23 @@ export const CatalogOfferingPage: React.FC<CatalogOfferingPageProps> = ({
   const [pricingModel, setPricingModel] = useState('FLAT');
   const [unitPrice, setUnitPrice] = useState('0');
   const [lifecycleStatus, setLifecycleStatus] = useState('DRAFT');
+  const [selectedBundleCode, setSelectedBundleCode] = useState('');
+  const [componentCode, setComponentCode] = useState('');
+  const [componentSortOrder, setComponentSortOrder] = useState('1');
+  const [componentRequired, setComponentRequired] = useState(true);
+
+  const bundleProducts = products.filter((p) => p.lineType === 'BUNDLE');
+  const componentCandidates = products.filter((p) => p.lineType !== 'BUNDLE');
+  const activeBundle = bundleProducts.find((b) => b.productCode === selectedBundleCode) ?? null;
+
+  useEffect(() => {
+    if (!selectedBundleCode && bundleProducts.length > 0) {
+      setSelectedBundleCode(bundleProducts[0].productCode);
+    }
+    if (!componentCode && componentCandidates.length > 0) {
+      setComponentCode(componentCandidates[0].productCode);
+    }
+  }, [bundleProducts, componentCandidates, selectedBundleCode, componentCode]);
 
   const filteredProducts =
     lineFilter === 'ALL' ? products : products.filter((p) => p.lineType === lineFilter);
@@ -62,6 +79,44 @@ export const CatalogOfferingPage: React.FC<CatalogOfferingPageProps> = ({
       await nexusApi.publishProduct(code);
       await onReload();
       onFeedback('ok', `상품(${code})이 대리점 및 주문 채널(Caffeine 캐시 즉시 무효화)에 배포되었습니다.`);
+    } catch (err) {
+      onFeedback('error', extractErrorMessage(err));
+    }
+  };
+
+  const handleRetire = async (code: string) => {
+    try {
+      await nexusApi.retireProduct(code);
+      await onReload();
+      onFeedback('ok', `상품(${code})이 판매 종료(RETIRED) 처리되어 주문 채널 캐시에서 제외되었습니다.`);
+    } catch (err) {
+      onFeedback('error', extractErrorMessage(err));
+    }
+  };
+
+  const handleAddComponent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBundleCode || !componentCode) {
+      return;
+    }
+    try {
+      await nexusApi.addBundleComponent(selectedBundleCode, {
+        componentProductCode: componentCode,
+        sortOrder: Number(componentSortOrder),
+        required: componentRequired,
+      });
+      await onReload();
+      onFeedback('ok', `결합 상품(${selectedBundleCode})에 구성품(${componentCode})이 추가되었습니다.`);
+    } catch (err) {
+      onFeedback('error', extractErrorMessage(err));
+    }
+  };
+
+  const handleRemoveComponent = async (bundleCode: string, compCode: string) => {
+    try {
+      await nexusApi.removeBundleComponent(bundleCode, compCode);
+      await onReload();
+      onFeedback('ok', `결합 상품(${bundleCode})에서 구성품(${compCode})이 제거되었습니다.`);
     } catch (err) {
       onFeedback('error', extractErrorMessage(err));
     }
@@ -112,11 +167,20 @@ export const CatalogOfferingPage: React.FC<CatalogOfferingPageProps> = ({
                   </td>
                   <td><StatusBadge status={p.lifecycleStatus ?? (p.active ? 'PUBLISHED' : 'DRAFT')} /></td>
                   <td>
-                    {p.lifecycleStatus !== 'PUBLISHED' ? (
+                    {p.lifecycleStatus === 'PUBLISHED' ? (
+                      <div className="btn-row">
+                        <span>v{p.productVersion ?? 1}</span>
+                        <button type="button" className="btn btn-secondary" onClick={() => handleRetire(p.productCode)}>
+                          판매종료
+                        </button>
+                      </div>
+                    ) : p.lifecycleStatus === 'RETIRED' ? (
+                      <span>종료됨</span>
+                    ) : (
                       <button type="button" className="btn btn-primary" onClick={() => handlePublish(p.productCode)}>
                         즉시 배포
                       </button>
-                    ) : `v${p.productVersion ?? 1}`}
+                    )}
                   </td>
                 </tr>
               ))}
@@ -172,6 +236,73 @@ export const CatalogOfferingPage: React.FC<CatalogOfferingPageProps> = ({
           </div>
           <button type="submit" className="btn btn-primary">상품 등록 및 이벤트 발행</button>
         </form>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>결합 상품(BUNDLE) 구성품 관리</h3>
+        {bundleProducts.length === 0 ? (
+          <p>등록된 BUNDLE 상품이 없습니다.</p>
+        ) : (
+          <>
+            <form onSubmit={handleAddComponent} style={{ marginBottom: 14 }}>
+              <div className="form-grid">
+                <div className="field">
+                  <label>결합 상품</label>
+                  <select value={selectedBundleCode} onChange={(e) => setSelectedBundleCode(e.target.value)}>
+                    {bundleProducts.map((b) => (
+                      <option key={b.productCode} value={b.productCode}>{b.productCode} ({b.productName})</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>추가 구성품</label>
+                  <select value={componentCode} onChange={(e) => setComponentCode(e.target.value)}>
+                    {componentCandidates.map((c) => (
+                      <option key={c.productCode} value={c.productCode}>{c.productCode} ({c.lineType})</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>정렬 순서</label>
+                  <input type="number" min="1" value={componentSortOrder} onChange={(e) => setComponentSortOrder(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>필수 여부</label>
+                  <select value={componentRequired ? 'Y' : 'N'} onChange={(e) => setComponentRequired(e.target.value === 'Y')}>
+                    <option value="Y">필수</option>
+                    <option value="N">선택</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" className="btn btn-primary">구성품 추가</button>
+            </form>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>구성품 코드</th><th>유형</th><th>CFS / RFS</th><th>순서</th><th>필수</th><th>해제</th></tr></thead>
+                <tbody>
+                  {(activeBundle?.components ?? []).map((comp) => (
+                    <tr key={comp.componentProductCode}>
+                      <td><code>{comp.componentProductCode}</code></td>
+                      <td>{comp.lineType ?? '-'}</td>
+                      <td>{`${comp.cfsSpecCode ?? '-'} / ${comp.rfsSpecCode ?? '-'}`}</td>
+                      <td>{comp.sortOrder}</td>
+                      <td>{comp.required ? 'Y' : 'N'}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => activeBundle && handleRemoveComponent(activeBundle.productCode, comp.componentProductCode)}
+                        >
+                          제거
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
 
       <div className="card">

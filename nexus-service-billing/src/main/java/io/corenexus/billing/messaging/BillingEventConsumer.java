@@ -17,8 +17,10 @@ import io.corenexus.core.event.NexusEvents.ServiceActivatedPayload;
 import io.corenexus.core.event.NexusEvents.UsageMeteredPayload;
 import io.corenexus.core.messaging.IdempotentEventExecutor;
 import io.corenexus.core.messaging.InternalEventHandler;
+import io.corenexus.core.messaging.KafkaEventSignatureVerifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -116,6 +118,7 @@ public class BillingEventConsumer implements InternalEventHandler {
     private final ObjectMapper objectMapper;
     private final IdempotentEventExecutor idempotentExecutor;
     private final BillingEventConsumer consumer;
+    private final KafkaEventSignatureVerifier signatureVerifier;
 
     @KafkaListener(
         topics = {
@@ -126,9 +129,10 @@ public class BillingEventConsumer implements InternalEventHandler {
         },
         groupId = CONSUMER_GROUP
     )
-    public void onKafkaMessage(String rawEnvelopeJson, Acknowledgment acknowledgment) {
+    public void onKafkaMessage(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
       try {
-        EventEnvelope envelope = objectMapper.readValue(rawEnvelopeJson, EventEnvelope.class);
+        EventEnvelope envelope = objectMapper.readValue(record.value(), EventEnvelope.class);
+        signatureVerifier.verifyOrThrow(record, envelope);
         idempotentExecutor.executeOnce(envelope, CONSUMER_GROUP, consumer::handleEvent);
         if (acknowledgment != null) {
           acknowledgment.acknowledge();

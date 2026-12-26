@@ -32,6 +32,7 @@ public class NexusSecurityProperties implements EnvironmentAware {
   private Environment environment;
 
   private boolean enabled = true;
+  private boolean kafkaHmacRequired = true;
   private String jwtSecret;
   private String internalHmacSecret;
   private String issuer = "corenexus-msa";

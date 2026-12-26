@@ -69,8 +69,21 @@ public final class NexusEvents {
       String offeringCode,
       String partnerCode,
       String orderChannel,
-      String orderStatus
-  ) {}
+      String orderStatus,
+      Long billingAccountId
+  ) {
+    public OrderSnapshotPayload(
+        String orderNo,
+        Long partyId,
+        String productCode,
+        String offeringCode,
+        String partnerCode,
+        String orderChannel,
+        String orderStatus
+    ) {
+      this(orderNo, partyId, productCode, offeringCode, partnerCode, orderChannel, orderStatus, null);
+    }
+  }
 
   public record ServiceActivatedPayload(
       String productOrderNo,
@@ -79,8 +92,21 @@ public final class NexusEvents {
       String productCode,
       String offeringCode,
       String partnerCode,
-      LocalDate activatedDate
-  ) {}
+      LocalDate activatedDate,
+      Long billingAccountId
+  ) {
+    public ServiceActivatedPayload(
+        String productOrderNo,
+        String serviceOrderNo,
+        Long partyId,
+        String productCode,
+        String offeringCode,
+        String partnerCode,
+        LocalDate activatedDate
+    ) {
+      this(productOrderNo, serviceOrderNo, partyId, productCode, offeringCode, partnerCode, activatedDate, null);
+    }
+  }
 
   public record OrderCancelledPayload(
       String productOrderNo,

@@ -2,6 +2,7 @@ package io.corenexus.catalog;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -148,5 +149,44 @@ class CatalogPublishAndBundleTest {
         .isInstanceOf(BusinessException.class)
         .extracting(ex -> ((BusinessException) ex).getErrorCode())
         .isEqualTo(ErrorCode.INVALID_REQUEST);
+  }
+
+  @Test
+  void retireProductAndRemoveBundleComponentEnforceAdminRbacAndEmitOutbox() throws Exception {
+    catalogService.createProduct(new CreateProductCmd(
+        "RET-01", "종료 예정 상품", "WIRELESS", new BigDecimal("39000"),
+        "CFS-5G", "RFS-MSISDN-5G", "MOBILE_BRAND", "FLAT", BigDecimal.ZERO, "PUBLISHED", null));
+    catalogService.createProduct(new CreateProductCmd(
+        "BND-RM", "해제 테스트 결합", "BUNDLE", new BigDecimal("49000"),
+        "CFS-BND", "RFS-BND", "WIRELINE_MEDIA_BRAND", "FLAT", BigDecimal.ZERO, "PUBLISHED", null));
+    catalogService.addBundleComponent("BND-RM", "RET-01", 1, true);
+
+    String agentToken = tokenProvider.generateAccessToken("agent1", List.of("ROLE_AGENT"));
+    String adminToken = tokenProvider.generateAccessToken("admin1", List.of("ROLE_ADMIN"));
+
+    mockMvc.perform(post("/api/v1/epc/products/RET-01/retire")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + agentToken))
+        .andExpect(status().isForbidden());
+
+    mockMvc.perform(post("/api/v1/epc/products/RET-01/retire")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.active").value(false))
+        .andExpect(jsonPath("$.data.lifecycleStatus").value("RETIRED"));
+
+    assertThat(outboxEventRepository.findAll())
+        .anyMatch(ev -> "ProductPublishedPayload".equals(ev.getEventType())
+            && "RET-01".equals(ev.getAggregateId())
+            && ev.getPayloadJson().contains("\"lifecycleStatus\":\"RETIRED\"")
+            && ev.getPayloadJson().contains("\"active\":false"));
+
+    mockMvc.perform(delete("/api/v1/epc/products/BND-RM/components/RET-01")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + agentToken))
+        .andExpect(status().isForbidden());
+
+    mockMvc.perform(delete("/api/v1/epc/products/BND-RM/components/RET-01")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.components").isEmpty());
   }
 }

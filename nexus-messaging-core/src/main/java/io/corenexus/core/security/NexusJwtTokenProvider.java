@@ -32,6 +32,11 @@ public class NexusJwtTokenProvider {
   }
 
   public NexusPrincipal parseAndValidate(String token) {
+    TokenDetails details = parseDetailed(token);
+    return new NexusPrincipal(details.username(), details.roles());
+  }
+
+  public TokenDetails parseDetailed(String token) {
     Claims claims = Jwts.parser()
         .verifyWith(signingKey())
         .requireIssuer(properties.getIssuer())
@@ -47,7 +52,11 @@ public class NexusJwtTokenProvider {
     List<String> roles = rawRoles instanceof List<?> list
         ? list.stream().map(String::valueOf).toList()
         : List.of();
-    return new NexusPrincipal(subject, roles);
+    Instant expiresAt = claims.getExpiration() == null
+        ? Instant.now()
+        : claims.getExpiration().toInstant();
+    String jti = (claims.getId() == null || claims.getId().isBlank()) ? "" : claims.getId();
+    return new TokenDetails(jti, subject, roles, expiresAt);
   }
 
   private String generateToken(String subject, List<String> roles, long ttlSeconds) {
@@ -68,4 +77,6 @@ public class NexusJwtTokenProvider {
   }
 
   public record NexusPrincipal(String username, List<String> roles) {}
+
+  public record TokenDetails(String jti, String username, List<String> roles, Instant expiresAt) {}
 }

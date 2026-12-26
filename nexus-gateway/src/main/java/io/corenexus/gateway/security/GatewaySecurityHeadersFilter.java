@@ -27,6 +27,7 @@ public class GatewaySecurityHeadersFilter implements WebFilter, Ordered {
     headers.set("Referrer-Policy", "no-referrer");
     headers.set("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
     headers.set("Content-Security-Policy", "default-src 'self'");
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     if (exchange.getRequest().getURI().getPath().startsWith("/api/")) {
       headers.setCacheControl("no-store");
     }
